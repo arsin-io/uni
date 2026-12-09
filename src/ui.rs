@@ -481,12 +481,6 @@ pub fn view(s: &Uni, cx: &mut Cx<Uni>) -> El {
                 .center()
                 .child(icon(&SEARCH, 16.0).color(gray(0.50))),
         );
-    // Workspace tabs align with the elevated surface edge, clearing the fixed controls.
-    let tab_gap = if s.nav {
-        (s.nav_width + 8.0 - inset - 64.0).max(0.0)
-    } else {
-        0.0
-    };
     let chrome = row()
         .key("chrome")
         .w_full()
@@ -495,7 +489,7 @@ pub fn view(s: &Uni, cx: &mut Cx<Uni>) -> El {
         .center_y()
         .window_drag()
         .child(controls.pr(6.0))
-        .child(workspace_tabs(s).pl(tab_gap));
+        .child(workspace_tabs(s));
     let active = s.active_document();
     let workspace = col()
         .key("workspace")
