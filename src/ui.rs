@@ -1,0 +1,408 @@
+use rune::{Color, Cx, El, Icon, TextStyle, Tx, col, el, icon, oklch, row, text};
+
+use crate::app::{Document, Notice, Uni, name};
+use crate::project::Project;
+use std::path::Path;
+
+pub const CHROME: f32 = 40.0;
+const NAV_WIDTH: f32 = 206.0;
+
+fn gray(lightness: f32) -> Color {
+    oklch(lightness, 0.0, 0.0)
+}
+
+macro_rules! glyph {
+    ($name:ident, $path:literal) => {
+        static $name: Icon = Icon { name: stringify!($name), view: 24.0,
+            body: concat!(r#"<path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d=""#, $path, r#""/>"#) };
+    };
+}
+glyph!(FOLDER, "M2 6h7l2 3h11v11H2z");
+glyph!(FILE, "M5 3h9l5 5v13H5z M14 3v5h5");
+glyph!(NEW, "M5 3h9l5 5v13H5z M14 3v5h5 M9 14h6 M12 11v6");
+glyph!(RIGHT, "M9 6l6 6-6 6");
+glyph!(DOWN, "M6 9l6 6 6-6");
+glyph!(CLOSE, "M6 6l12 12 M18 6L6 18");
+glyph!(
+    NAV,
+    "M4 4.5h16q1 0 1 1v13q0 1-1 1H4q-1 0-1-1v-13q0-1 1-1z M9 5v14"
+);
+glyph!(HOME, "M3 11l9-8 9 8 M6 9v11h12V9");
+
+fn label(value: impl Into<String>, size: f32, weight: f32) -> El {
+    text(value.into())
+        .font(TextStyle::new(size, weight))
+        .color(gray(0.28))
+}
+
+fn button(key: &str, name: &str) -> El {
+    row()
+        .key(key.to_owned())
+        .role("button")
+        .label(name.to_owned())
+        .focusable(true)
+        .radius(5.0)
+        .hover(gray(0.95))
+        .press(gray(0.91))
+        .center_y()
+}
+
+fn welcome_action(
+    key: &str,
+    name: &str,
+    glyph: &'static Icon,
+    hint: &str,
+    action: fn(&mut Uni, &mut Tx),
+) -> El {
+    button(key, name)
+        .h(36.0)
+        .px(11.0)
+        .gap(12.0)
+        .on_press(action)
+        .child(icon(glyph, 19.0).color(gray(0.51)))
+        .child(label(name, 14.0, 400.0).grow(1.0))
+        .child(label(hint, 12.0, 400.0).color(gray(0.57)))
+}
+
+fn welcome(height: f32) -> El {
+    let group = col()
+        .key("welcome")
+        .w_full()
+        .max_w(370.0)
+        .child(
+            label("uni", 30.0, 650.0)
+                .font(TextStyle::new(30.0, 650.0).tracking(-1.8))
+                .ml(10.0)
+                .mb(22.0),
+        )
+        .child(welcome_action(
+            "open-project",
+            "Open project",
+            &FOLDER,
+            "⌘ ⇧ O",
+            Uni::pick_project,
+        ))
+        .child(welcome_action(
+            "open-file",
+            "Open file",
+            &FILE,
+            "⌘ O",
+            Uni::pick_file,
+        ))
+        .child(welcome_action(
+            "new-file",
+            "New file",
+            &NEW,
+            "⌘ N",
+            Uni::new_file,
+        ));
+    col()
+        .w_full()
+        .h_full()
+        .items_center()
+        .px(16.0)
+        .pt(((height - CHROME - 12.0) * 0.19).max(12.0))
+        .child(group)
+}
+
+fn navigator(s: &Uni) -> El {
+    let pane = col()
+        .key("navigator")
+        .role("navigation")
+        .label("Project")
+        .w(if s.nav { NAV_WIDTH } else { 0.0 })
+        .h_full()
+        .clip_soft(0.0);
+    if !s.nav {
+        return pane;
+    }
+    let inner = col().w(NAV_WIDTH).pr(9.0).pt(8.0);
+    let Some(project) = &s.project else {
+        return pane.child(
+            inner.child(
+                button("choose-project", "Open project")
+                    .h(28.0)
+                    .gap(7.0)
+                    .px(8.0)
+                    .on_press(Uni::pick_project)
+                    .child(icon(&FOLDER, 15.0).color(gray(0.52)))
+                    .child(label("Open project", 12.5, 400.0)),
+            ),
+        );
+    };
+    let mut rows = Vec::new();
+    let selected = s
+        .docs
+        .iter()
+        .find(|d| Some(d.id) == s.active)
+        .and_then(|d| d.path.as_deref());
+    directory_rows(project, &project.root, 0, selected, &mut rows);
+    let path = project.root.clone();
+    let root = button("project-root", &name(&path))
+        .h(30.0)
+        .px(8.0)
+        .gap(6.0)
+        .child(label(name(&path), 13.0, 600.0).truncate().grow(1.0))
+        .child(chevron(project.expanded.contains_key(&path)))
+        .on_press(move |s: &mut Uni| s.toggle_dir(&path));
+    pane.child(
+        inner.h_full().child(root).child(
+            col()
+                .key("tree")
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .children(rows),
+        ),
+    )
+}
+
+fn chevron(open: bool) -> El {
+    icon(if open { &DOWN } else { &RIGHT }, 12.0).color(gray(0.55))
+}
+
+fn directory_rows(
+    project: &Project,
+    parent: &Path,
+    depth: usize,
+    selected: Option<&Path>,
+    rows: &mut Vec<El>,
+) {
+    let Some(entries) = project.expanded.get(parent) else {
+        return;
+    };
+    for entry in entries {
+        let path = entry.path.clone();
+        let name = name(&path);
+        let relative = path.strip_prefix(&project.root).unwrap_or(&path);
+        let key = format!(
+            "entry-{}",
+            relative.as_os_str().as_encoded_bytes().escape_ascii()
+        );
+        let open = project.expanded.contains_key(&path);
+        let dir = entry.directory;
+        let selected_file = !dir && selected == Some(entry.target.as_deref().unwrap_or(&path));
+        let row = button(&key, &name)
+            .h(26.0)
+            .pl(9.0 + depth as f32 * 13.0)
+            .pr(5.0)
+            .gap(6.0)
+            .fill(if selected_file {
+                gray(0.926)
+            } else {
+                Color::TRANSPARENT
+            })
+            .child(if dir {
+                chevron(open)
+            } else {
+                icon(&FILE, 14.0).color(gray(0.59))
+            })
+            .child(label(name, 12.5, if selected_file { 550.0 } else { 400.0 }).truncate())
+            .on_press(move |s: &mut Uni, tx: &mut Tx| {
+                if dir {
+                    s.toggle_dir(&path);
+                } else {
+                    s.open_file(&path, tx);
+                }
+            });
+        rows.push(row);
+        if dir && open {
+            directory_rows(project, &entry.path, depth + 1, selected, rows);
+        }
+    }
+}
+
+fn editor(d: &Document, height: f32) -> El {
+    let id = d.id;
+    let offset = d.scroll_y.clone();
+    let field = rune::text_input(&d.edit, TextStyle::new(13.5, 400.0).mono().lh(21.0))
+        .key(format!("editor-{id}"))
+        .label(d.title.clone())
+        .w_full()
+        .min_h(height)
+        .padding(22.0)
+        .color(gray(0.29))
+        .caret(gray(0.35), gray(0.82).alpha(0.65))
+        .return_inserts_newline(true)
+        .on_edit_opt(move |s: &mut Uni| {
+            s.docs.iter_mut().find(|d| d.id == id).map(|d| &mut d.edit)
+        });
+    col()
+        .key(format!("page-{id}"))
+        .w_full()
+        .h_full()
+        .scroll(rune::ScrollSpec::default())
+        .on_scroll_offset(move |pos| offset.set(pos.offset[1]))
+        .child(field)
+}
+
+fn tabs(s: &Uni) -> El {
+    let tabs = s.docs.iter().map(|d| {
+        let id = d.id;
+        let active = s.active == Some(id);
+        let name = button(&format!("tab-{id}"), &d.title)
+            .h_full()
+            .min_w(0.0)
+            .grow(1.0)
+            .pl(10.0)
+            .on_press(move |s: &mut Uni, tx: &mut Tx| s.activate(id, tx))
+            .gap(5.0)
+            .children(
+                d.modified()
+                    .then(|| el().size(4.5, 4.5).radius(2.25).fill(gray(0.52))),
+            )
+            .child(
+                label(&d.title, 12.5, 400.0)
+                    .truncate()
+                    .color(gray(if active { 0.30 } else { 0.49 })),
+            );
+        let close = button(&format!("close-{id}"), &format!("Close {}", d.title))
+            .size(20.0, 21.0)
+            .center()
+            .on_press(move |s: &mut Uni, tx: &mut Tx| s.request_close(id, tx))
+            .child(icon(&CLOSE, 11.0).color(gray(0.57)));
+        row()
+            .key(format!("document-{id}"))
+            .w(120.0)
+            .h(29.0)
+            .center_y()
+            .pr(3.0)
+            .radius(6.0)
+            .fill(if active {
+                gray(0.933)
+            } else {
+                Color::TRANSPARENT
+            })
+            .child(name)
+            .child(close)
+    });
+    row()
+        .key("tabs")
+        .grow(1.0)
+        .min_w(0.0)
+        .h(CHROME)
+        .scroll_x()
+        .scroll_x_wheel(true)
+        .child(row().h_full().center_y().gap(3.0).children(tabs))
+}
+
+fn dialog(s: &Uni, notice: &Notice) -> El {
+    let message = match notice {
+        Notice::Error(message) => message.clone(),
+        Notice::Discard(id) => format!(
+            "Discard changes to {}?",
+            s.docs
+                .iter()
+                .find(|d| d.id == *id)
+                .map_or("this file", |d| &d.title)
+        ),
+        Notice::Quit => "Discard all modified documents and quit?".to_owned(),
+    };
+    let error = matches!(notice, Notice::Error(_));
+    let cancel = if error { "OK" } else { "Keep editing" };
+    let buttons = row()
+        .gap(8.0)
+        .child(
+            button("cancel", cancel)
+                .default_button()
+                .h(30.0)
+                .px(10.0)
+                .fill(gray(0.94))
+                .child(label(cancel, 13.0, 500.0))
+                .on_press(Uni::dismiss),
+        )
+        .children((!error).then(|| {
+            button("discard", "Discard")
+                .h(30.0)
+                .px(10.0)
+                .child(label("Discard", 13.0, 450.0))
+                .on_press(Uni::discard)
+        }));
+    el().key("scrim")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .fill(Color::BLACK.alpha(0.09))
+        .child(
+            col()
+                .key("notice")
+                .role("dialog")
+                .label(message.clone())
+                .modal_tx(true, Uni::dismiss)
+                .w(332.0)
+                .padding(20.0)
+                .gap(16.0)
+                .radius(9.0)
+                .border(1.0, gray(0.88))
+                .fill(Color::WHITE)
+                .shadow(3.0, 12.0, Color::BLACK.alpha(0.09))
+                .child(label(message, 14.0, 550.0).wrap())
+                .child(buttons),
+        )
+}
+
+pub fn view(s: &Uni, cx: &mut Cx<Uni>) -> El {
+    let inset = cx.chrome_insets().leading + 8.0;
+    let controls = row()
+        .key("controls")
+        .pl(inset)
+        .gap(2.0)
+        .center_y()
+        .child(
+            button("navigator-toggle", "Toggle navigator")
+                .size(28.0, 28.0)
+                .center()
+                .on_press(Uni::toggle_nav)
+                .child(icon(&NAV, 17.0).color(gray(0.50))),
+        )
+        .children(s.active.is_some().then(|| {
+            button("home", "Home")
+                .size(28.0, 28.0)
+                .center()
+                .on_press(Uni::home)
+                .child(icon(&HOME, 15.0).color(gray(0.52)))
+        }));
+    let chrome = row()
+        .key("chrome")
+        .w_full()
+        .h(CHROME)
+        .center_y()
+        .window_drag()
+        .child(if s.nav {
+            controls.w(NAV_WIDTH + 8.0).pr(7.0).justify_end()
+        } else {
+            controls.pr(6.0)
+        })
+        .child(tabs(s));
+    let workspace = col()
+        .key("workspace")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .fill(Color::WHITE)
+        .radius(10.0)
+        .border(1.0, gray(0.90))
+        .shadow(2.0, 3.0, Color::BLACK.alpha(0.055))
+        .clip_soft(10.0)
+        .child(match s.docs.iter().find(|d| Some(d.id) == s.active) {
+            Some(d) => editor(d, (cx.window_size().1 - CHROME - 11.0).max(0.0)),
+            None => welcome(cx.window_size().1),
+        });
+    col()
+        .key("uni")
+        .w_full()
+        .h_full()
+        .fill(gray(0.979))
+        .child(chrome)
+        .child(
+            row()
+                .key("body")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .px(8.0)
+                .pb(9.0)
+                .child(navigator(s))
+                .child(workspace),
+        )
+        .children(s.notice.as_ref().map(|n| dialog(s, n)))
+}
