@@ -1,11 +1,13 @@
-use rune::{Color, Cx, El, Icon, TextStyle, Tx, col, el, icon, oklch, row, text};
+use rune::{
+    Color, Cursor, Cx, Drag, El, Icon, Phase, TextStyle, Tx, col, el, icon, oklch, row, text,
+};
 
-use crate::app::{Document, Notice, Uni, name};
+use crate::app::{Document, NAV_MAX_WIDTH, NAV_MIN_WIDTH, Notice, Uni, name};
 use crate::project::Project;
 use std::path::Path;
 
 pub const CHROME: f32 = 40.0;
-const NAV_WIDTH: f32 = 206.0;
+const NAV_HANDLE: f32 = 6.0;
 
 fn gray(lightness: f32) -> Color {
     oklch(lightness, 0.0, 0.0)
@@ -23,11 +25,8 @@ glyph!(NEW, "M5 3h9l5 5v13H5z M14 3v5h5 M9 14h6 M12 11v6");
 glyph!(RIGHT, "M9 6l6 6-6 6");
 glyph!(DOWN, "M6 9l6 6 6-6");
 glyph!(CLOSE, "M6 6l12 12 M18 6L6 18");
-glyph!(
-    NAV,
-    "M4 4.5h16q1 0 1 1v13q0 1-1 1H4q-1 0-1-1v-13q0-1 1-1z M9 5v14"
-);
-glyph!(HOME, "M3 11l9-8 9 8 M6 9v11h12V9");
+glyph!(HOME, "M5 5h14 M4 9h16v10H4z");
+glyph!(SEARCH, "M10.5 5.5a5 5 0 1 1-.001 0 M14.2 14.2l5.8 5.8");
 
 fn label(value: impl Into<String>, size: f32, weight: f32) -> El {
     text(value.into())
@@ -110,25 +109,34 @@ fn navigator(s: &Uni) -> El {
         .key("navigator")
         .role("navigation")
         .label("Project")
-        .w(if s.nav { NAV_WIDTH } else { 0.0 })
+        .w(if s.nav { s.nav_width - NAV_HANDLE } else { 0.0 })
         .h_full()
         .clip_soft(0.0);
     if !s.nav {
         return pane;
     }
-    let inner = col().w(NAV_WIDTH).pr(9.0).pt(8.0);
+    let actions = col()
+        .key("navigator-actions")
+        .mb(16.0)
+        .child(navigator_action(
+            "choose-project",
+            "Open project",
+            &FOLDER,
+            Uni::pick_project,
+        ))
+        .child(navigator_action(
+            "nav-new-file",
+            "New file",
+            &NEW,
+            Uni::new_file,
+        ));
+    let inner = col()
+        .w(s.nav_width - NAV_HANDLE)
+        .pr(9.0)
+        .pt(8.0)
+        .child(actions);
     let Some(project) = &s.project else {
-        return pane.child(
-            inner.child(
-                button("choose-project", "Open project")
-                    .h(28.0)
-                    .gap(7.0)
-                    .px(8.0)
-                    .on_press(Uni::pick_project)
-                    .child(icon(&FOLDER, 15.0).color(gray(0.52)))
-                    .child(label("Open project", 12.5, 400.0)),
-            ),
-        );
+        return pane.child(inner);
     };
     let mut rows = Vec::new();
     let selected = s
@@ -155,6 +163,44 @@ fn navigator(s: &Uni) -> El {
                 .children(rows),
         ),
     )
+}
+
+fn navigator_action(
+    key: &str,
+    name: &str,
+    glyph: &'static Icon,
+    action: fn(&mut Uni, &mut Tx),
+) -> El {
+    button(key, name)
+        .h(28.0)
+        .gap(7.0)
+        .px(8.0)
+        .on_press(action)
+        .child(icon(glyph, 15.0).color(gray(0.52)))
+        .child(label(name, 12.5, 400.0))
+}
+
+fn nav_resizer() -> El {
+    el().key("nav-resizer")
+        .w(NAV_HANDLE)
+        .h_full()
+        .hit()
+        .cursor(Cursor::ResizeEw)
+        .on_drag(|s: &mut Uni, d: &mut Drag, tx| match d.phase {
+            Phase::Down => {
+                d.data = s.nav_width;
+                tx.set_cursor(Some(Cursor::ResizeEw));
+            }
+            Phase::Move => {
+                s.nav_width = (d.data + d.dx).clamp(NAV_MIN_WIDTH, NAV_MAX_WIDTH);
+            }
+            Phase::Up => {
+                if d.cancelled() {
+                    s.nav_width = d.data;
+                }
+                tx.set_cursor(None);
+            }
+        })
 }
 
 fn chevron(open: bool) -> El {
@@ -348,31 +394,33 @@ pub fn view(s: &Uni, cx: &mut Cx<Uni>) -> El {
         .gap(2.0)
         .center_y()
         .child(
-            button("navigator-toggle", "Toggle navigator")
-                .size(28.0, 28.0)
-                .center()
-                .on_press(Uni::toggle_nav)
-                .child(icon(&NAV, 17.0).color(gray(0.50))),
-        )
-        .children(s.active.is_some().then(|| {
             button("home", "Home")
                 .size(28.0, 28.0)
                 .center()
                 .on_press(Uni::home)
-                .child(icon(&HOME, 15.0).color(gray(0.52)))
-        }));
+                .child(icon(&HOME, 16.0).color(gray(0.50))),
+        )
+        .child(
+            button("search", "Search")
+                .size(28.0, 28.0)
+                .center()
+                .child(icon(&SEARCH, 16.0).color(gray(0.50))),
+        );
+    // Tabs follow the workspace edge, but never slide under the fixed tray icons.
+    let tab_gap = if s.nav {
+        (s.nav_width + 8.0 - inset - 64.0).max(0.0)
+    } else {
+        0.0
+    };
     let chrome = row()
         .key("chrome")
         .w_full()
         .h(CHROME)
+        .pr(8.0)
         .center_y()
         .window_drag()
-        .child(if s.nav {
-            controls.w(NAV_WIDTH + 8.0).pr(7.0).justify_end()
-        } else {
-            controls.pr(6.0)
-        })
-        .child(tabs(s));
+        .child(controls.pr(6.0))
+        .child(tabs(s).pl(tab_gap));
     let workspace = col()
         .key("workspace")
         .grow(1.0)
@@ -402,6 +450,7 @@ pub fn view(s: &Uni, cx: &mut Cx<Uni>) -> El {
                 .px(8.0)
                 .pb(9.0)
                 .child(navigator(s))
+                .children(s.nav.then(nav_resizer))
                 .child(workspace),
         )
         .children(s.notice.as_ref().map(|n| dialog(s, n)))

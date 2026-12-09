@@ -28,9 +28,13 @@ pub enum Notice {
     Quit,
 }
 
-#[derive(Default)]
+pub const NAV_DEFAULT_WIDTH: f32 = 206.0;
+pub const NAV_MIN_WIDTH: f32 = 150.0;
+pub const NAV_MAX_WIDTH: f32 = 360.0;
+
 pub struct Uni {
     pub nav: bool,
+    pub nav_width: f32,
     pub project: Option<Project>,
     pub docs: Vec<Document>,
     // None shows Home; the documents still own their editors.
@@ -38,6 +42,21 @@ pub struct Uni {
     pub notice: Option<Notice>,
     next_id: usize,
     untitled: usize,
+}
+
+impl Default for Uni {
+    fn default() -> Self {
+        Self {
+            nav: false,
+            nav_width: NAV_DEFAULT_WIDTH,
+            project: None,
+            docs: Vec::new(),
+            active: None,
+            notice: None,
+            next_id: 0,
+            untitled: 0,
+        }
+    }
 }
 
 impl Uni {
@@ -56,7 +75,7 @@ impl Uni {
             self.active = Some(id);
             tx.focus(format!("editor-{id}"), false);
             tx.scroll_to_instant(format!("page-{id}"), 0.0, doc.scroll_y.get());
-            tx.scroll_into_view(format!("tab-{id}"));
+            tx.scroll_into_view(format!("document-{id}"));
         }
     }
 
@@ -223,11 +242,23 @@ mod tests {
 
     #[test]
     fn switching_documents_keeps_selection_and_undo_with_their_editor() {
-        let mut rt = Runtime::new(Uni::default(), crate::ui::view, (980.0, 580.0), Env::new(false, 1.0));
+        let mut rt = Runtime::new(
+            Uni::default(),
+            crate::ui::view,
+            (980.0, 580.0),
+            Env::new(false, 1.0),
+        );
         rt.use_clipboard(&rune::clipboard::memory());
         rt.frame(0.0);
         let command = |rt: &mut Runtime<Uni>, key, shift| {
-            rt.key(KeyEvent { key: Key::Command(key), mods: Mods { cmd: true, shift, ..Mods::default() } });
+            rt.key(KeyEvent {
+                key: Key::Command(key),
+                mods: Mods {
+                    cmd: true,
+                    shift,
+                    ..Mods::default()
+                },
+            });
             rt.frame(0.0);
             rt.frame(0.0);
         };
