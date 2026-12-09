@@ -1,13 +1,15 @@
 use rune::{
-    Color, Cursor, Cx, Drag, El, Icon, Phase, TextStyle, Tx, col, el, icon, oklch, row, text,
+    Color, Cursor, Cx, Drag, El, Icon, Phase, ScrollSource, TextStyle, Tx, col, el, icon, oklch,
+    row, text,
 };
 
 use crate::app::{Document, NAV_MAX_WIDTH, NAV_MIN_WIDTH, Notice, Uni, name};
-use crate::project::Project;
+use crate::directory::Directory;
 use std::path::Path;
 
 pub const CHROME: f32 = 40.0;
 const NAV_HANDLE: f32 = 6.0;
+const TAB_BAR: f32 = 41.0;
 
 fn gray(lightness: f32) -> Color {
     oklch(lightness, 0.0, 0.0)
@@ -20,6 +22,7 @@ macro_rules! glyph {
     };
 }
 glyph!(FOLDER, "M2 6h7l2 3h11v11H2z");
+glyph!(FOLDER_PLUS, "M2 6h7l2 3h11v11H2z M9 15h6 M12 12v6");
 glyph!(FILE, "M5 3h9l5 5v13H5z M14 3v5h5");
 glyph!(NEW, "M5 3h9l5 5v13H5z M14 3v5h5 M9 14h6 M12 11v6");
 glyph!(RIGHT, "M9 6l6 6-6 6");
@@ -27,6 +30,7 @@ glyph!(DOWN, "M6 9l6 6 6-6");
 glyph!(CLOSE, "M6 6l12 12 M18 6L6 18");
 glyph!(HOME, "M5 5h14 M4 9h16v10H4z");
 glyph!(SEARCH, "M10.5 5.5a5 5 0 1 1-.001 0 M14.2 14.2l5.8 5.8");
+glyph!(PLUS, "M12 5v14 M5 12h14");
 
 fn label(value: impl Into<String>, size: f32, weight: f32) -> El {
     text(value.into())
@@ -75,11 +79,11 @@ fn welcome(height: f32) -> El {
                 .mb(22.0),
         )
         .child(welcome_action(
-            "open-project",
-            "Open project",
-            &FOLDER,
+            "add-workspace",
+            "Add workspace",
+            &FOLDER_PLUS,
             "⌘ ⇧ O",
-            Uni::pick_project,
+            Uni::pick_workspace,
         ))
         .child(welcome_action(
             "open-file",
@@ -108,7 +112,7 @@ fn navigator(s: &Uni) -> El {
     let pane = col()
         .key("navigator")
         .role("navigation")
-        .label("Project")
+        .label("Workspace")
         .w(if s.nav { s.nav_width - NAV_HANDLE } else { 0.0 })
         .h_full()
         .clip_soft(0.0);
@@ -119,39 +123,36 @@ fn navigator(s: &Uni) -> El {
         .key("navigator-actions")
         .mb(16.0)
         .child(navigator_action(
-            "choose-project",
-            "Open project",
-            &FOLDER,
-            Uni::pick_project,
-        ))
-        .child(navigator_action(
-            "nav-new-file",
-            "New file",
-            &NEW,
-            Uni::new_file,
+            "nav-add-workspace",
+            "Add workspace",
+            &FOLDER_PLUS,
+            Uni::pick_workspace,
         ));
     let inner = col()
         .w(s.nav_width - NAV_HANDLE)
         .pr(9.0)
         .pt(8.0)
         .child(actions);
-    let Some(project) = &s.project else {
+    let Some(workspace) = s.workspace() else {
+        return pane.child(inner);
+    };
+    let Some(directory) = &workspace.directory else {
         return pane.child(inner);
     };
     let mut rows = Vec::new();
-    let selected = s
+    let selected = workspace
         .docs
         .iter()
-        .find(|d| Some(d.id) == s.active)
+        .find(|d| Some(d.id) == workspace.active)
         .and_then(|d| d.path.as_deref());
-    directory_rows(project, &project.root, 0, selected, &mut rows);
-    let path = project.root.clone();
-    let root = button("project-root", &name(&path))
+    directory_rows(directory, &directory.root, 0, selected, &mut rows);
+    let path = directory.root.clone();
+    let root = button("workspace-root", &name(&path))
         .h(30.0)
         .px(8.0)
         .gap(6.0)
         .child(label(name(&path), 13.0, 600.0).truncate().grow(1.0))
-        .child(chevron(project.expanded.contains_key(&path)))
+        .child(chevron(directory.expanded.contains_key(&path)))
         .on_press(move |s: &mut Uni| s.toggle_dir(&path));
     pane.child(
         inner.h_full().child(root).child(
@@ -208,24 +209,24 @@ fn chevron(open: bool) -> El {
 }
 
 fn directory_rows(
-    project: &Project,
+    directory: &Directory,
     parent: &Path,
     depth: usize,
     selected: Option<&Path>,
     rows: &mut Vec<El>,
 ) {
-    let Some(entries) = project.expanded.get(parent) else {
+    let Some(entries) = directory.expanded.get(parent) else {
         return;
     };
     for entry in entries {
         let path = entry.path.clone();
         let name = name(&path);
-        let relative = path.strip_prefix(&project.root).unwrap_or(&path);
+        let relative = path.strip_prefix(&directory.root).unwrap_or(&path);
         let key = format!(
             "entry-{}",
             relative.as_os_str().as_encoded_bytes().escape_ascii()
         );
-        let open = project.expanded.contains_key(&path);
+        let open = directory.expanded.contains_key(&path);
         let dir = entry.directory;
         let selected_file = !dir && selected == Some(entry.target.as_deref().unwrap_or(&path));
         let row = button(&key, &name)
@@ -253,7 +254,7 @@ fn directory_rows(
             });
         rows.push(row);
         if dir && open {
-            directory_rows(project, &entry.path, depth + 1, selected, rows);
+            directory_rows(directory, &entry.path, depth + 1, selected, rows);
         }
     }
 }
@@ -270,37 +271,84 @@ fn editor(d: &Document, height: f32) -> El {
         .color(gray(0.29))
         .caret(gray(0.35), gray(0.82).alpha(0.65))
         .return_inserts_newline(true)
-        .on_edit_opt(move |s: &mut Uni| {
-            s.docs.iter_mut().find(|d| d.id == id).map(|d| &mut d.edit)
-        });
+        .on_edit_opt(move |s: &mut Uni| s.edit_mut(id));
     col()
         .key(format!("page-{id}"))
         .w_full()
-        .h_full()
+        .grow(1.0)
+        .min_h(0.0)
         .scroll(rune::ScrollSpec::default())
-        .on_scroll_offset(move |pos| offset.set(pos.offset[1]))
+        .on_scroll_offset(move |pos| {
+            // Initial layout reports a zero offset before a restore lands; keep the saved one.
+            if pos.source != ScrollSource::None {
+                offset.set(pos.offset[1]);
+            }
+        })
         .child(field)
 }
 
+fn workspace_tabs(s: &Uni) -> El {
+    let tabs = s.workspaces.iter().map(|w| {
+        let id = w.id;
+        let active = s.active_ws == Some(id);
+        let title = w.label();
+        let name = button(&format!("ws-tab-{id}"), &title)
+            .h_full()
+            .min_w(0.0)
+            .grow(1.0)
+            .pl(0.0)
+            .on_press(move |s: &mut Uni, tx: &mut Tx| s.select_workspace(id, tx))
+            .gap(5.0)
+            .child(icon(&FOLDER, 13.0).color(gray(0.53)))
+            .child(label(&title, 12.5, 400.0).truncate().color(gray(0.40)));
+        let close = button(&format!("ws-close-{id}"), &format!("Close {title}"))
+            .size(20.0, 21.0)
+            .center()
+            .on_press(move |s: &mut Uni, tx: &mut Tx| s.request_close_workspace(id, tx))
+            .child(icon(&CLOSE, 11.0).color(gray(0.57)));
+        row()
+            .key(format!("workspace-tab-{id}"))
+            .w(136.0)
+            .h(28.0)
+            .center_y()
+            .pl(8.0)
+            .pr(2.0)
+            .radius(6.0)
+            .fill(if active {
+                gray(0.94)
+            } else {
+                Color::TRANSPARENT
+            })
+            .child(name)
+            .child(close)
+    });
+    row()
+        .key("workspace-tabs")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .scroll_x()
+        .scroll_x_wheel(true)
+        .child(row().h_full().center_y().gap(4.0).children(tabs))
+}
+
 fn tabs(s: &Uni) -> El {
-    let tabs = s.docs.iter().map(|d| {
+    let active_doc = s.active_doc();
+    let tabs = s.docs().iter().map(|d| {
         let id = d.id;
-        let active = s.active == Some(id);
+        let active = active_doc == Some(id);
         let name = button(&format!("tab-{id}"), &d.title)
             .h_full()
             .min_w(0.0)
             .grow(1.0)
-            .pl(10.0)
+            .pl(0.0)
             .on_press(move |s: &mut Uni, tx: &mut Tx| s.activate(id, tx))
             .gap(5.0)
+            .child(icon(&FILE, 13.0).color(gray(0.53)))
+            .child(label(&d.title, 12.5, 400.0).truncate().color(gray(0.40)))
             .children(
                 d.modified()
-                    .then(|| el().size(4.5, 4.5).radius(2.25).fill(gray(0.52))),
-            )
-            .child(
-                label(&d.title, 12.5, 400.0)
-                    .truncate()
-                    .color(gray(if active { 0.30 } else { 0.49 })),
+                    .then(|| el().size(4.5, 4.5).radius(2.25).fill(gray(0.55))),
             );
         let close = button(&format!("close-{id}"), &format!("Close {}", d.title))
             .size(20.0, 21.0)
@@ -309,27 +357,52 @@ fn tabs(s: &Uni) -> El {
             .child(icon(&CLOSE, 11.0).color(gray(0.57)));
         row()
             .key(format!("document-{id}"))
-            .w(120.0)
-            .h(29.0)
+            .w(136.0)
+            .h(28.0)
             .center_y()
-            .pr(3.0)
+            .pl(8.0)
+            .pr(2.0)
             .radius(6.0)
             .fill(if active {
-                gray(0.933)
+                gray(0.94)
             } else {
                 Color::TRANSPARENT
             })
             .child(name)
             .child(close)
     });
-    row()
+    let new_tab = button("new-tab", "New file")
+        .size(24.0, 24.0)
+        .center()
+        .on_press(Uni::new_file)
+        .child(icon(&PLUS, 13.0).color(gray(0.53)));
+    col()
         .key("tabs")
-        .grow(1.0)
-        .min_w(0.0)
-        .h(CHROME)
-        .scroll_x()
-        .scroll_x_wheel(true)
-        .child(row().h_full().center_y().gap(3.0).children(tabs))
+        .w_full()
+        .child(
+            row()
+                .key("tab-strip")
+                .w_full()
+                .h(TAB_BAR - 1.0)
+                .px(10.0)
+                .child(
+                    row()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .h_full()
+                        .scroll_x()
+                        .scroll_x_wheel(true)
+                        .child(
+                            row()
+                                .h_full()
+                                .center_y()
+                                .gap(4.0)
+                                .children(tabs)
+                                .child(new_tab),
+                        ),
+                ),
+        )
+        .child(el().key("tabs-rule").w_full().h(1.0).fill(gray(0.94)))
 }
 
 fn dialog(s: &Uni, notice: &Notice) -> El {
@@ -337,10 +410,12 @@ fn dialog(s: &Uni, notice: &Notice) -> El {
         Notice::Error(message) => message.clone(),
         Notice::Discard(id) => format!(
             "Discard changes to {}?",
-            s.docs
-                .iter()
-                .find(|d| d.id == *id)
-                .map_or("this file", |d| &d.title)
+            s.document(*id).map_or("this file", |d| &d.title)
+        ),
+        Notice::DiscardWorkspace(id) => format!(
+            "Discard changes in {}?",
+            s.workspace_label(*id)
+                .unwrap_or_else(|| "this workspace".to_owned())
         ),
         Notice::Quit => "Discard all modified documents and quit?".to_owned(),
     };
@@ -406,7 +481,7 @@ pub fn view(s: &Uni, cx: &mut Cx<Uni>) -> El {
                 .center()
                 .child(icon(&SEARCH, 16.0).color(gray(0.50))),
         );
-    // Tabs follow the workspace edge, but never slide under the fixed tray icons.
+    // Workspace tabs align with the elevated surface edge, clearing the fixed controls.
     let tab_gap = if s.nav {
         (s.nav_width + 8.0 - inset - 64.0).max(0.0)
     } else {
@@ -420,7 +495,8 @@ pub fn view(s: &Uni, cx: &mut Cx<Uni>) -> El {
         .center_y()
         .window_drag()
         .child(controls.pr(6.0))
-        .child(tabs(s).pl(tab_gap));
+        .child(workspace_tabs(s).pl(tab_gap));
+    let active = s.active_document();
     let workspace = col()
         .key("workspace")
         .grow(1.0)
@@ -431,8 +507,9 @@ pub fn view(s: &Uni, cx: &mut Cx<Uni>) -> El {
         .border(1.0, gray(0.90))
         .shadow(2.0, 3.0, Color::BLACK.alpha(0.055))
         .clip_soft(10.0)
-        .child(match s.docs.iter().find(|d| Some(d.id) == s.active) {
-            Some(d) => editor(d, (cx.window_size().1 - CHROME - 11.0).max(0.0)),
+        .children(active.map(|_| tabs(s)))
+        .child(match active {
+            Some(d) => editor(d, (cx.window_size().1 - CHROME - 11.0 - TAB_BAR).max(0.0)),
             None => welcome(cx.window_size().1),
         });
     col()

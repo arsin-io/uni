@@ -11,14 +11,14 @@ pub struct Entry {
     pub target: Option<PathBuf>,
 }
 
-pub struct Project {
+pub struct Directory {
     pub root: PathBuf,
     // A listing exists only for a directory that has been opened. Collapsing a
     // parent leaves its open descendants here so their disclosure state survives.
     pub expanded: HashMap<PathBuf, Vec<Entry>>,
 }
 
-impl Project {
+impl Directory {
     pub fn open(path: &Path) -> io::Result<Self> {
         let root = fs::canonicalize(path)?;
         let entries = list(&root)?;

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
-mod project;
+mod directory;
 mod ui;
 
 use app::Uni;
@@ -17,7 +17,7 @@ type Command = (
     fn(&mut Uni, &mut Tx),
 );
 const COMMANDS: &[Command] = &[
-    ("File", "Open Project…", "cmd+shift+o", Uni::pick_project),
+    ("File", "Add Workspace…", "cmd+shift+o", Uni::pick_workspace),
     ("File", "Open File…", "cmd+o", Uni::pick_file),
     ("File", "New File", "cmd+n", Uni::new_file),
     ("File", "Close Document", "cmd+w", Uni::close_active),
