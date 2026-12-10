@@ -491,16 +491,29 @@ fn surface() -> El {
         .clip_soft(10.0)
 }
 
-fn group_color(index: usize) -> Color {
-    let hues = [245.0, 158.0, 68.0, 310.0, 25.0];
-    oklch(0.72, 0.055, hues[index % hues.len()])
+fn language_color(name: &str) -> Color {
+    let hue = match name {
+        "Rust" => 42,
+        "JavaScript" => 92,
+        "TypeScript" => 240,
+        "HTML" => 26,
+        "CSS" => 295,
+        "Python" => 210,
+        "TOML" => 150,
+        _ => {
+            name.bytes()
+                .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b.into()))
+                % 360
+        }
+    };
+    oklch(0.72, 0.065, hue as f32)
 }
 
 fn secondary(value: impl Into<String>) -> El {
     label(value, 11.5, 400.0).color(gray(0.52))
 }
 
-fn directory_button(key: String, name: &str, index: usize) -> El {
+fn language_button(key: String, name: &str, index: usize) -> El {
     button(&key, name).on_press(move |s: &mut Uni, _: &mut Tx| s.composition.selected = Some(index))
 }
 
@@ -508,8 +521,8 @@ fn directory_button(key: String, name: &str, index: usize) -> El {
 fn tiles(groups: &[Group], first: usize, lines: usize, total: usize, w: f32, h: f32) -> El {
     if groups.len() == 1 {
         let g = &groups[0];
-        let color = group_color(first);
-        let mut tile = directory_button(format!("composition-tile-{first}"), &g.name, first)
+        let color = language_color(&g.name);
+        let mut tile = language_button(format!("composition-tile-{first}"), &g.name, first)
             .size(w, h)
             .radius(4.0)
             .fill(color.alpha(0.18))
@@ -521,7 +534,7 @@ fn tiles(groups: &[Group], first: usize, lines: usize, total: usize, w: f32, h: 
                 row()
                     .center_y()
                     .gap(4.0)
-                    .child(icon(&FOLDER, 11.0).color(color))
+                    .child(el().size(7.0, 7.0).radius(2.0).fill(color))
                     .child(label(&g.name, 11.5, 500.0).min_w(0.0).truncate()),
             );
             if h >= 38.0 {
@@ -574,7 +587,7 @@ fn table_row(
     lines: usize,
     total: usize,
     color: Color,
-    directory: Option<usize>,
+    language: Option<usize>,
     divider: bool,
 ) -> El {
     let share = lines as f32 / total.max(1) as f32;
@@ -586,8 +599,8 @@ fn table_row(
                 .truncate(),
         )
     };
-    let base = directory.map_or_else(row, |i| {
-        directory_button(format!("composition-group-{i}"), name, i)
+    let base = language.map_or_else(row, |i| {
+        language_button(format!("composition-group-{i}"), name, i)
     });
     col()
         .w_full()
@@ -598,7 +611,11 @@ fn table_row(
                 .px(6.0)
                 .gap(4.0)
                 .center_y()
-                .child(icon(if directory.is_some() { &FOLDER } else { &FILE }, 12.0).color(color))
+                .child(if language.is_some() {
+                    el().size(8.0, 8.0).radius(2.0).fill(color)
+                } else {
+                    icon(&FILE, 12.0).color(color)
+                })
                 .child(label(name, 11.5, 400.0).min_w(0.0).grow(1.0).truncate())
                 .child(
                     row()
@@ -615,6 +632,11 @@ fn table_row(
 
 fn composition_content(s: &Uni, stats: &Stats, width: f32) -> El {
     let groups = &stats.groups[..stats.groups.partition_point(|g| g.lines > 0)];
+    let breakdown = [
+        ("Code", stats.totals.code, oklch(0.70, 0.055, 240.0)),
+        ("Comments", stats.totals.comments, oklch(0.78, 0.035, 160.0)),
+        ("Blank", stats.totals.blanks, gray(0.86)),
+    ];
     let mut body = col()
         .w_full()
         .gap(6.0)
@@ -623,8 +645,7 @@ fn composition_content(s: &Uni, stats: &Stats, width: f32) -> El {
                 .w_full()
                 .center_y()
                 .gap(4.0)
-                .child(label(format!("{} lines", stats.lines), 13.0, 500.0))
-                .child(secondary(format!("·  {} files", stats.files)).grow(1.0))
+                .child(label(format!("{} lines of code", stats.totals.code), 13.0, 500.0).grow(1.0))
                 .child(
                     button("refresh-composition", "Refresh composition")
                         .size(22.0, 22.0)
@@ -634,45 +655,44 @@ fn composition_content(s: &Uni, stats: &Stats, width: f32) -> El {
                 ),
         )
         .child(
-            row()
-                .w_full()
-                .h(5.0)
-                .gap(2.0_f32.min(width / (2.0 * groups.len().max(1) as f32)))
-                .children(groups.iter().enumerate().map(|(i, g)| {
-                    el().w(0.0)
-                        .grow(g.lines as f32)
-                        .h_full()
-                        .radius(1.5)
-                        .fill(group_color(i))
-                })),
+            row().w_full().h(5.0).gap(2.0).children(
+                breakdown
+                    .iter()
+                    .filter(|(_, n, _)| *n > 0)
+                    .map(|(_, n, color)| {
+                        el().w(0.0)
+                            .grow(*n as f32)
+                            .h_full()
+                            .radius(1.5)
+                            .fill(*color)
+                    }),
+            ),
         );
-    if let Some(doc) = s
-        .active_document()
-        .filter(|d| d.edit.text.len() <= 256 * 1024)
-    {
-        body = body.child(
-            secondary(format!(
-                "{} · {} lines",
-                doc.title,
-                doc.edit.text.lines().count()
-            ))
-            .truncate(),
-        );
-    }
-    body = body.child(secondary("Distribution").mt(10.0)).child(
+    body = body.child(secondary(format!(
+        "{} physical lines · {} files",
+        stats.totals.lines(),
+        stats.files
+    )));
+    body = body.child(secondary("Code distribution").mt(10.0)).child(
         col()
             .w_full()
             .padding(4.0)
             .border(1.0, gray(0.90))
             .radius(6.0)
-            .children(
-                (!groups.is_empty())
-                    .then(|| tiles(groups, 0, stats.lines, stats.lines, width - 10.0, 108.0)),
-            )
+            .children((!groups.is_empty()).then(|| {
+                tiles(
+                    groups,
+                    0,
+                    stats.totals.code,
+                    stats.totals.code,
+                    width - 10.0,
+                    108.0,
+                )
+            }))
             .children(
                 groups
                     .is_empty()
-                    .then(|| secondary("No lines to distribute")),
+                    .then(|| secondary("No source lines to distribute")),
             ),
     );
     let table = col()
@@ -680,53 +700,50 @@ fn composition_content(s: &Uni, stats: &Stats, width: f32) -> El {
         .border(1.0, gray(0.90))
         .radius(5.0)
         .clip_rounded(5.0);
-    let (heading, total, table) = if let Some((i, g)) = s
-        .composition
-        .selected
-        .and_then(|i| stats.groups.get(i).map(|g| (i, g)))
-    {
-        (
-            button("composition-back", "Back to directories")
-                .on_press(|s: &mut Uni, _: &mut Tx| s.composition.selected = None)
-                .child(secondary(format!("‹  {}", g.name)).truncate()),
-            g.lines,
-            table
-                .key("composition-files")
-                .children(g.files.iter().enumerate().map(|(j, (p, n))| {
-                    table_row(
-                        &p.to_string_lossy(),
-                        *n,
-                        g.lines,
-                        group_color(i),
-                        None,
-                        j > 0,
-                    )
-                })),
-        )
-    } else {
-        (
-            secondary("Directories"),
-            stats.lines,
-            table
-                .key("composition-directories")
-                .children(stats.groups.iter().enumerate().map(|(i, g)| {
-                    table_row(
-                        &g.name,
-                        g.lines,
-                        stats.lines,
-                        group_color(i),
-                        Some(i),
-                        i > 0,
-                    )
-                }))
-                .children(
-                    stats
-                        .groups
-                        .is_empty()
-                        .then(|| secondary("No included files").padding(6.0)),
-                ),
-        )
-    };
+    let (heading, total, table) =
+        if let Some(g) = s.composition.selected.and_then(|i| stats.groups.get(i)) {
+            (
+                button("composition-back", "Back to languages")
+                    .on_press(|s: &mut Uni, _: &mut Tx| s.composition.selected = None)
+                    .child(secondary(format!("‹  {}", g.name)).truncate()),
+                g.lines,
+                table
+                    .key("composition-files")
+                    .children(g.files.iter().enumerate().map(|(j, report)| {
+                        table_row(
+                            &report.name.to_string_lossy(),
+                            report.stats.code,
+                            g.lines,
+                            language_color(&g.name),
+                            None,
+                            j > 0,
+                        )
+                    })),
+            )
+        } else {
+            (
+                secondary("Languages"),
+                stats.totals.code,
+                table
+                    .key("composition-languages")
+                    .children(stats.groups.iter().enumerate().map(|(i, g)| {
+                        table_row(
+                            &g.name,
+                            g.lines,
+                            stats.totals.code,
+                            language_color(&g.name),
+                            Some(i),
+                            i > 0,
+                        )
+                    }))
+                    .children(
+                        stats
+                            .groups
+                            .is_empty()
+                            .then(|| secondary("No recognized source files").padding(6.0)),
+                    ),
+            )
+        };
     body.child(
         row()
             .w_full()
@@ -736,6 +753,15 @@ fn composition_content(s: &Uni, stats: &Stats, width: f32) -> El {
             .child(secondary(format!("{total} lines"))),
     )
     .child(table)
+    .child(secondary("Line breakdown").mt(10.0))
+    .children(breakdown.map(|(name, count, color)| {
+        row()
+            .center_y()
+            .gap(6.0)
+            .child(el().size(7.0, 7.0).radius(2.0).fill(color))
+            .child(secondary(name).grow(1.0))
+            .child(secondary(count.to_string()))
+    }))
 }
 
 fn composition_panel(s: &Uni, width: f32) -> El {
