@@ -409,25 +409,21 @@ fn tabs(s: &Uni) -> El {
 }
 
 fn surface_header(key: &'static str, contents: El, toggle: Option<&'static str>) -> El {
-    col()
-        .key(key)
-        .w_full()
-        .child(
-            row()
-                .w_full()
-                .h(TAB_BAR - 1.0)
-                .center_y()
-                .px(10.0)
-                .child(contents)
-                .children(toggle.map(|key| {
-                    button(key, "Toggle composition inspector")
-                        .size(24.0, 24.0)
-                        .center()
-                        .on_press(Uni::toggle_composition)
-                        .child(icon(&INSPECTOR, 15.0).color(gray(0.50)))
-                })),
-        )
-        .child(el().w_full().h(1.0).fill(gray(0.94)))
+    col().key(key).w_full().child(
+        row()
+            .w_full()
+            .h(TAB_BAR - 1.0)
+            .center_y()
+            .px(10.0)
+            .child(contents)
+            .children(toggle.map(|key| {
+                button(key, "Toggle composition inspector")
+                    .size(24.0, 24.0)
+                    .center()
+                    .on_press(Uni::toggle_composition)
+                    .child(icon(&INSPECTOR, 15.0).color(gray(0.50)))
+            })),
+    )
 }
 
 fn dialog(s: &Uni, notice: &Notice) -> El {
