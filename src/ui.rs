@@ -4,6 +4,7 @@ use rune::{
 };
 
 use crate::app::{Document, NAV_MAX_WIDTH, NAV_MIN_WIDTH, Notice, Uni, name};
+use crate::composition::{Group, Stats};
 use crate::directory::Directory;
 use std::path::Path;
 
@@ -30,6 +31,8 @@ glyph!(DOWN, "M6 9l6 6 6-6");
 glyph!(CLOSE, "M6 6l12 12 M18 6L6 18");
 glyph!(HOME, "M5 5h14 M4 9h16v10H4z");
 glyph!(SEARCH, "M10.5 5.5a5 5 0 1 1-.001 0 M14.2 14.2l5.8 5.8");
+glyph!(INSPECTOR, "M3 5h18v14H3z M15 5v14");
+glyph!(REFRESH, "M19 10a7 7 0 1 0 0 5 M19 5v5h-5");
 glyph!(PLUS, "M12 5v14 M5 12h14");
 
 fn label(value: impl Into<String>, size: f32, weight: f32) -> El {
@@ -385,33 +388,46 @@ fn tabs(s: &Uni) -> El {
         .center()
         .on_press(Uni::new_file)
         .child(icon(&PLUS, 13.0).color(gray(0.53)));
+    surface_header(
+        "tabs",
+        row()
+            .h_full()
+            .min_w(0.0)
+            .grow(1.0)
+            .scroll_x()
+            .scroll_x_wheel(true)
+            .children(active_doc.map(|_| {
+                row()
+                    .h_full()
+                    .center_y()
+                    .gap(4.0)
+                    .children(tabs)
+                    .child(new_tab)
+            })),
+        (!s.composition.open).then_some("toggle-composition"),
+    )
+}
+
+fn surface_header(key: &'static str, contents: El, toggle: Option<&'static str>) -> El {
     col()
-        .key("tabs")
+        .key(key)
         .w_full()
         .child(
             row()
-                .key("tab-strip")
                 .w_full()
                 .h(TAB_BAR - 1.0)
+                .center_y()
                 .px(10.0)
-                .child(
-                    row()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .h_full()
-                        .scroll_x()
-                        .scroll_x_wheel(true)
-                        .child(
-                            row()
-                                .h_full()
-                                .center_y()
-                                .gap(4.0)
-                                .children(tabs)
-                                .child(new_tab),
-                        ),
-                ),
+                .child(contents)
+                .children(toggle.map(|key| {
+                    button(key, "Toggle composition inspector")
+                        .size(24.0, 24.0)
+                        .center()
+                        .on_press(Uni::toggle_composition)
+                        .child(icon(&INSPECTOR, 15.0).color(gray(0.50)))
+                })),
         )
-        .child(el().key("tabs-rule").w_full().h(1.0).fill(gray(0.94)))
+        .child(el().w_full().h(1.0).fill(gray(0.94)))
 }
 
 fn dialog(s: &Uni, notice: &Notice) -> El {
@@ -470,6 +486,301 @@ fn dialog(s: &Uni, notice: &Notice) -> El {
         )
 }
 
+fn surface() -> El {
+    col()
+        .fill(Color::WHITE)
+        .radius(10.0)
+        .border(1.0, gray(0.90))
+        .shadow(2.0, 3.0, Color::BLACK.alpha(0.055))
+        .clip_soft(10.0)
+}
+
+fn group_color(index: usize) -> Color {
+    let hues = [245.0, 158.0, 68.0, 310.0, 25.0];
+    oklch(0.72, 0.055, hues[index % hues.len()])
+}
+
+fn secondary(value: impl Into<String>) -> El {
+    label(value, 11.5, 400.0).color(gray(0.52))
+}
+
+fn directory_button(key: String, name: &str, index: usize) -> El {
+    button(&key, name).on_press(move |s: &mut Uni, _: &mut Tx| s.composition.selected = Some(index))
+}
+
+// Bisect along the longer axis, balancing the line totals on either side.
+fn tiles(groups: &[Group], first: usize, lines: usize, total: usize, w: f32, h: f32) -> El {
+    if groups.len() == 1 {
+        let g = &groups[0];
+        let color = group_color(first);
+        let mut tile = directory_button(format!("composition-tile-{first}"), &g.name, first)
+            .size(w, h)
+            .radius(4.0)
+            .fill(color.alpha(0.18))
+            .border(1.0, color.alpha(0.54))
+            .hover(color.alpha(0.12))
+            .clip_rounded(4.0);
+        if w >= 42.0 && h >= 22.0 {
+            let mut details = col().w_full().padding(5.0).gap(2.0).child(
+                row()
+                    .center_y()
+                    .gap(4.0)
+                    .child(icon(&FOLDER, 11.0).color(color))
+                    .child(label(&g.name, 11.5, 500.0).min_w(0.0).truncate()),
+            );
+            if h >= 38.0 {
+                let pct = format!("{:.0}%", 100.0 * lines as f64 / total as f64);
+                let metric = if w >= 100.0 {
+                    format!("{pct} · {lines} lines")
+                } else {
+                    pct
+                };
+                details = details.child(secondary(metric).truncate());
+            }
+            tile = tile.child(details);
+        }
+        return tile;
+    }
+    let mut split = 1;
+    let mut left = groups[0].lines;
+    while split < groups.len() - 1
+        && (left + groups[split].lines).abs_diff(lines / 2) < left.abs_diff(lines / 2)
+    {
+        left += groups[split].lines;
+        split += 1;
+    }
+    let horizontal = w >= h;
+    let extent = if horizontal { w } else { h };
+    let gap = 2.0_f32.min(extent * 0.04);
+    let a = (extent - gap) * (left as f64 / lines as f64) as f32;
+    let b = (extent - gap - a).max(0.0);
+    let (layout, aw, ah, bw, bh) = if horizontal {
+        (row(), a, h, b, h)
+    } else {
+        (col(), w, a, w, b)
+    };
+    layout
+        .size(w, h)
+        .gap(gap)
+        .child(tiles(&groups[..split], first, left, total, aw, ah))
+        .child(tiles(
+            &groups[split..],
+            first + split,
+            lines - left,
+            total,
+            bw,
+            bh,
+        ))
+}
+
+fn table_row(
+    name: &str,
+    lines: usize,
+    total: usize,
+    color: Color,
+    directory: Option<usize>,
+    divider: bool,
+) -> El {
+    let share = lines as f32 / total.max(1) as f32;
+    let numeric = |text: String, width, tone| {
+        row().w(width).justify_end().child(
+            label(text, 11.0, 400.0)
+                .font_features([(*b"tnum", 1)])
+                .color(gray(tone))
+                .truncate(),
+        )
+    };
+    let base = directory.map_or_else(row, |i| {
+        directory_button(format!("composition-group-{i}"), name, i)
+    });
+    col()
+        .w_full()
+        .children(divider.then(|| el().w_full().h(1.0).fill(gray(0.93))))
+        .child(
+            base.w_full()
+                .h(27.0)
+                .px(6.0)
+                .gap(4.0)
+                .center_y()
+                .child(icon(if directory.is_some() { &FOLDER } else { &FILE }, 12.0).color(color))
+                .child(label(name, 11.5, 400.0).min_w(0.0).grow(1.0).truncate())
+                .child(
+                    row()
+                        .w(28.0)
+                        .h(3.0)
+                        .radius(1.5)
+                        .fill(gray(0.94))
+                        .child(el().w_frac(share).h_full().radius(1.5).fill(color)),
+                )
+                .child(numeric(lines.to_string(), 36.0, 0.37))
+                .child(numeric(format!("{:.0}%", share * 100.0), 29.0, 0.52)),
+        )
+}
+
+fn composition_content(s: &Uni, stats: &Stats, width: f32) -> El {
+    let groups = &stats.groups[..stats.groups.partition_point(|g| g.lines > 0)];
+    let mut body = col()
+        .w_full()
+        .gap(6.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(4.0)
+                .child(label(format!("{} lines", stats.lines), 13.0, 500.0))
+                .child(secondary(format!("·  {} files", stats.files)).grow(1.0))
+                .child(
+                    button("refresh-composition", "Refresh composition")
+                        .size(22.0, 22.0)
+                        .center()
+                        .on_press(Uni::refresh_composition)
+                        .child(icon(&REFRESH, 13.0).color(gray(0.50))),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .h(5.0)
+                .gap(2.0_f32.min(width / (2.0 * groups.len().max(1) as f32)))
+                .children(groups.iter().enumerate().map(|(i, g)| {
+                    el().w(0.0)
+                        .grow(g.lines as f32)
+                        .h_full()
+                        .radius(1.5)
+                        .fill(group_color(i))
+                })),
+        );
+    if let Some(doc) = s
+        .active_document()
+        .filter(|d| d.edit.text.len() <= 256 * 1024)
+    {
+        body = body.child(
+            secondary(format!(
+                "{} · {} lines",
+                doc.title,
+                doc.edit.text.lines().count()
+            ))
+            .truncate(),
+        );
+    }
+    body = body.child(secondary("Distribution").mt(10.0)).child(
+        col()
+            .w_full()
+            .padding(4.0)
+            .border(1.0, gray(0.90))
+            .radius(6.0)
+            .children(
+                (!groups.is_empty())
+                    .then(|| tiles(groups, 0, stats.lines, stats.lines, width - 10.0, 108.0)),
+            )
+            .children(
+                groups
+                    .is_empty()
+                    .then(|| secondary("No lines to distribute")),
+            ),
+    );
+    let table = col()
+        .w_full()
+        .border(1.0, gray(0.90))
+        .radius(5.0)
+        .clip_rounded(5.0);
+    let (heading, total, table) = if let Some((i, g)) = s
+        .composition
+        .selected
+        .and_then(|i| stats.groups.get(i).map(|g| (i, g)))
+    {
+        (
+            button("composition-back", "Back to directories")
+                .on_press(|s: &mut Uni, _: &mut Tx| s.composition.selected = None)
+                .child(secondary(format!("‹  {}", g.name)).truncate()),
+            g.lines,
+            table
+                .key("composition-files")
+                .children(g.files.iter().enumerate().map(|(j, (p, n))| {
+                    table_row(
+                        &p.to_string_lossy(),
+                        *n,
+                        g.lines,
+                        group_color(i),
+                        None,
+                        j > 0,
+                    )
+                })),
+        )
+    } else {
+        (
+            secondary("Directories"),
+            stats.lines,
+            table
+                .key("composition-directories")
+                .children(stats.groups.iter().enumerate().map(|(i, g)| {
+                    table_row(
+                        &g.name,
+                        g.lines,
+                        stats.lines,
+                        group_color(i),
+                        Some(i),
+                        i > 0,
+                    )
+                }))
+                .children(
+                    stats
+                        .groups
+                        .is_empty()
+                        .then(|| secondary("No included files").padding(6.0)),
+                ),
+        )
+    };
+    body.child(
+        row()
+            .w_full()
+            .mt(10.0)
+            .center_y()
+            .child(heading.min_w(0.0).grow(1.0))
+            .child(secondary(format!("{total} lines"))),
+    )
+    .child(table)
+}
+
+fn composition_panel(s: &Uni, width: f32) -> El {
+    let close = button("composition-close", "Close Composition")
+        .size(20.0, 21.0)
+        .center()
+        .on_press(Uni::toggle_composition)
+        .child(icon(&CLOSE, 11.0).color(gray(0.57)));
+    let name = row()
+        .grow(1.0)
+        .center_y()
+        .gap(5.0)
+        .child(icon(&INSPECTOR, 13.0).color(gray(0.53)))
+        .child(label("Composition", 12.5, 400.0).color(gray(0.40)));
+    let tab = tab_row("composition-tab".into(), true, [name, close]);
+    let content = match (s.workspace(), &s.composition.result) {
+        (None, _) => secondary("Select a workspace to see its composition.").wrap(),
+        (_, None) => secondary("Scanning…"),
+        (_, Some(Err(message))) => secondary(message).wrap(),
+        (_, Some(Ok(stats))) => composition_content(s, stats, width - 26.0),
+    };
+    surface()
+        .key("composition")
+        .w(width)
+        .h_full()
+        .ml(8.0)
+        .child(surface_header(
+            "composition-header",
+            row().grow(1.0).child(tab),
+            Some("collapse-composition"),
+        ))
+        .child(
+            col()
+                .w_full()
+                .min_h(0.0)
+                .grow(1.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(col().w_full().padding(12.0).child(content)),
+        )
+}
+
 pub fn view(s: &Uni, cx: &mut Cx<Uni>) -> El {
     let inset = cx.chrome_insets().leading + 8.0;
     let home_selected = s.active_ws.is_none();
@@ -506,17 +817,12 @@ pub fn view(s: &Uni, cx: &mut Cx<Uni>) -> El {
         .child(controls.pr(6.0))
         .child(workspace_tabs(s).pl(8.0));
     let active = s.active_document();
-    let workspace = col()
+    let workspace = surface()
         .key("workspace")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .fill(Color::WHITE)
-        .radius(10.0)
-        .border(1.0, gray(0.90))
-        .shadow(2.0, 3.0, Color::BLACK.alpha(0.055))
-        .clip_soft(10.0)
-        .children(active.map(|_| tabs(s)))
+        .child(tabs(s))
         .child(match active {
             Some(d) => editor(d, (cx.window_size().1 - CHROME - 11.0 - TAB_BAR).max(0.0)),
             None => welcome(cx.window_size().1),
@@ -537,7 +843,10 @@ pub fn view(s: &Uni, cx: &mut Cx<Uni>) -> El {
                 .pb(9.0)
                 .child(navigator(s))
                 .children(s.nav.then(nav_resizer))
-                .child(workspace),
+                .child(workspace)
+                .children(s.composition.open.then(|| {
+                    composition_panel(s, (cx.window_size().0 * 0.31).clamp(200.0, 348.0))
+                })),
         )
         .children(s.notice.as_ref().map(|n| dialog(s, n)))
 }

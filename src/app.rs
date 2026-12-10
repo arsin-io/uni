@@ -61,6 +61,7 @@ pub const NAV_MIN_WIDTH: f32 = 150.0;
 pub const NAV_MAX_WIDTH: f32 = 360.0;
 
 pub struct Uni {
+    pub composition: crate::composition::Composition,
     pub nav: bool,
     pub nav_width: f32,
     pub workspaces: Vec<Workspace>,
@@ -73,6 +74,7 @@ pub struct Uni {
 impl Default for Uni {
     fn default() -> Self {
         Self {
+            composition: Default::default(),
             nav: false,
             nav_width: NAV_DEFAULT_WIDTH,
             workspaces: Vec::new(),

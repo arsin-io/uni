@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.99"
 
 [dependencies]
+ignore = "=0.4.25"
 rune = { git = "https://github.com/anomalyco/rune", rev = "3510090ceca50458afdf2a1166d36712862a558e", default-features = false, features = ["accessibility", "embedded-fonts", "metal-backend", "native-file-dialog", "png"] }
 
 # Cargo only applies patches from the root manifest. Use Rune's own vendored revisions.

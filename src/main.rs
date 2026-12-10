@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod composition;
 mod directory;
 mod ui;
 
@@ -25,7 +26,9 @@ const COMMANDS: &[Command] = &[
 ];
 
 fn main() {
-    let mut app = App::new(AppSpec::new("uni", (980.0, 580.0), Uni::default, ui::view))
+    let mut spec = AppSpec::new("uni", (980.0, 580.0), Uni::default, ui::view);
+    spec.poll = Some(Uni::poll_composition);
+    let mut app = App::new(spec)
         .window_options(WindowOptions::default().min_size((500.0, 300.0)))
         .titlebar(Titlebar::new(ui::CHROME))
         .color_scheme(ColorScheme::Light)
