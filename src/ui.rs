@@ -489,7 +489,7 @@ pub fn view(s: &Uni, cx: &mut Cx<Uni>) -> El {
         .center_y()
         .window_drag()
         .child(controls.pr(6.0))
-        .child(workspace_tabs(s));
+        .child(workspace_tabs(s).pl(8.0));
     let active = s.active_document();
     let workspace = col()
         .key("workspace")
