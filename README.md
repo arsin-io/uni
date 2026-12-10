@@ -4,6 +4,8 @@ An experimental environment for manipulating information through text.
 
 Uni explores how content can be navigated, understood, transformed and composed by humans and machines.
 
+![Uni editing a workspace with the Composition inspector open](screenshots/readme.png)
+
 ## Capabilities
 
 - Independent workspaces
