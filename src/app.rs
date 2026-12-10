@@ -139,9 +139,9 @@ impl Uni {
     }
 
     pub fn home(&mut self, tx: &mut Tx) {
-        if let Some(workspace) = self.workspace_mut() {
-            workspace.active = None;
-        }
+        // Home is workspace-neutral: leave every workspace's active document intact
+        // so selecting its tab resumes where it left off.
+        self.active_ws = None;
         tx.blur();
     }
 
@@ -508,8 +508,6 @@ mod tests {
         command(&mut rt, 'v', false);
         assert_eq!(rt.state.workspaces[0].docs[1].edit.text, "first\nsecond");
 
-        rt.update(Uni::home);
-        rt.frame(0.0);
         rt.update(|s, tx| s.activate(0, tx));
         rt.frame(0.0);
         assert_eq!(
@@ -574,7 +572,9 @@ mod tests {
 
         rt.update(Uni::home);
         rt.frame(0.0);
+        assert_eq!(rt.state.active_ws, None);
         assert_eq!(rt.state.active_doc(), None);
+        assert_eq!(rt.state.workspaces.len(), 2);
 
         rt.update(|s, tx| s.select_workspace(beta_id, tx));
         rt.frame(0.0);
@@ -583,7 +583,9 @@ mod tests {
 
         rt.update(|s, tx| s.select_workspace(alpha_id, tx));
         rt.frame(0.0);
-        assert_eq!(rt.state.active_doc(), None);
+        assert_eq!(rt.state.active_doc(), Some(alpha_doc));
+        assert_eq!(rt.state.docs()[0].edit.text, "unsaved alpha");
+        assert_eq!(rt.state.docs()[0].scroll_y.get(), 37.5);
     }
 
     #[test]
