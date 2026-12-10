@@ -463,6 +463,7 @@ fn dialog(s: &Uni, notice: &Notice) -> El {
 
 pub fn view(s: &Uni, cx: &mut Cx<Uni>) -> El {
     let inset = cx.chrome_insets().leading + 8.0;
+    let home_selected = s.active_ws.is_none();
     let controls = row()
         .key("controls")
         .pl(inset)
@@ -472,6 +473,11 @@ pub fn view(s: &Uni, cx: &mut Cx<Uni>) -> El {
             button("home", "Home")
                 .size(28.0, 28.0)
                 .center()
+                .fill(if home_selected {
+                    gray(0.94)
+                } else {
+                    Color::TRANSPARENT
+                })
                 .on_press(Uni::home)
                 .child(icon(&HOME, 16.0).color(gray(0.50))),
         )
