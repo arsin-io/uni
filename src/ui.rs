@@ -287,12 +287,43 @@ fn editor(d: &Document, height: f32) -> El {
         .child(field)
 }
 
+fn tab_row(key: String, active: bool, children: impl IntoIterator<Item = El>) -> El {
+    row()
+        .key(key)
+        .w(136.0)
+        .h(28.0)
+        .center_y()
+        .hover_group_pointer()
+        .child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .radius(6.0)
+                .fill(if active {
+                    gray(0.94)
+                } else {
+                    Color::TRANSPARENT
+                })
+                .group_fill(gray(0.95))
+                .a11y_hidden(),
+        )
+        .child(
+            row()
+                .h_full()
+                .w_full()
+                .center_y()
+                .pl(8.0)
+                .pr(2.0)
+                .children(children),
+        )
+}
+
 fn workspace_tabs(s: &Uni) -> El {
     let tabs = s.workspaces.iter().map(|w| {
         let id = w.id;
         let active = s.active_ws == Some(id);
         let title = w.label();
         let name = button(&format!("ws-tab-{id}"), &title)
+            .hover(Color::TRANSPARENT)
+            .press(Color::TRANSPARENT)
             .h_full()
             .min_w(0.0)
             .grow(1.0)
@@ -302,25 +333,13 @@ fn workspace_tabs(s: &Uni) -> El {
             .child(icon(&FOLDER, 13.0).color(gray(0.53)))
             .child(label(&title, 12.5, 400.0).truncate().color(gray(0.40)));
         let close = button(&format!("ws-close-{id}"), &format!("Close {title}"))
+            .hover(Color::TRANSPARENT)
+            .press(Color::TRANSPARENT)
             .size(20.0, 21.0)
             .center()
             .on_press(move |s: &mut Uni, tx: &mut Tx| s.request_close_workspace(id, tx))
             .child(icon(&CLOSE, 11.0).color(gray(0.57)));
-        row()
-            .key(format!("workspace-tab-{id}"))
-            .w(136.0)
-            .h(28.0)
-            .center_y()
-            .pl(8.0)
-            .pr(2.0)
-            .radius(6.0)
-            .fill(if active {
-                gray(0.94)
-            } else {
-                Color::TRANSPARENT
-            })
-            .child(name)
-            .child(close)
+        tab_row(format!("workspace-tab-{id}"), active, [name, close])
     });
     row()
         .key("workspace-tabs")
@@ -338,6 +357,8 @@ fn tabs(s: &Uni) -> El {
         let id = d.id;
         let active = active_doc == Some(id);
         let name = button(&format!("tab-{id}"), &d.title)
+            .hover(Color::TRANSPARENT)
+            .press(Color::TRANSPARENT)
             .h_full()
             .min_w(0.0)
             .grow(1.0)
@@ -351,25 +372,13 @@ fn tabs(s: &Uni) -> El {
                     .then(|| el().size(4.5, 4.5).radius(2.25).fill(gray(0.55))),
             );
         let close = button(&format!("close-{id}"), &format!("Close {}", d.title))
+            .hover(Color::TRANSPARENT)
+            .press(Color::TRANSPARENT)
             .size(20.0, 21.0)
             .center()
             .on_press(move |s: &mut Uni, tx: &mut Tx| s.request_close(id, tx))
             .child(icon(&CLOSE, 11.0).color(gray(0.57)));
-        row()
-            .key(format!("document-{id}"))
-            .w(136.0)
-            .h(28.0)
-            .center_y()
-            .pl(8.0)
-            .pr(2.0)
-            .radius(6.0)
-            .fill(if active {
-                gray(0.94)
-            } else {
-                Color::TRANSPARENT
-            })
-            .child(name)
-            .child(close)
+        tab_row(format!("document-{id}"), active, [name, close])
     });
     let new_tab = button("new-tab", "New file")
         .size(24.0, 24.0)
