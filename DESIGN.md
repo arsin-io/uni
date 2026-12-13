@@ -47,11 +47,49 @@ The current interface separates four activities:
 - The editor provides surfaces for manipulating information.
 - The inspector provides ways of understanding information.
 
-The navigator currently represents the filesystem. The editor currently represents files and untitled documents.
+The navigator currently represents the filesystem. The editor currently represents a Kakoune session, once per workspace.
 
 Neither is intended to be permanently limited to those representations.
 
 The composition inspector currently exposes language-aware source code statistics. We may extend this to examine code at the symbol level.
+
+## Editing through Kakoune
+
+Editing is delegated to a real editor process rather than reimplemented. A workspace owns one
+Kakoune session rooted in its directory, and every document surface in that workspace is a view of
+that session. Kakoune owns buffers, selections, undo, saving, configuration, commands and key
+bindings; Uni owns the session's lifetime and paints what the session draws.
+
+The boundary is Kakoune's JSON UI protocol: `kak -ui json` exchanges JSON-RPC over stdin and
+stdout. Uni receives `draw`, `draw_status`, `menu_show`, `info_show` and `set_ui_options`, and
+sends `keys`, `mouse_press`, `mouse_move`, `mouse_release`, `scroll`, `resize`, `paste` and
+`menu_select`. No terminal or PTY is involved.
+
+Because there is one source of truth, Uni's own text model is gone. Tabs list Kakoune buffers,
+opening a file sends an `edit` command to the session, and there is no second copy of a buffer to
+reconcile. Closing a document deletes its Kakoune buffer, which Kakoune refuses while the buffer is
+modified, and closing a workspace or Uni ends the session. Since ending a session discards anything
+Kakoune has not saved, every close and quit asks first.
+
+### Limits of the protocol
+
+The JSON UI is not a stable public API. Field order and message sets change between releases, so Uni
+builds against a pinned Kakoune and wraps it in its Nix shell. The pinned release predates JSON
+`paste`, so the wrapper applies the upstream commit that adds it.
+
+What Uni renders is deliberately a subset:
+
+- Faces convey foreground, background, bold, italic, dim and underline. Other attributes and
+  terminal decorations are dropped.
+- Text is drawn as shaped runs on Kakoune's cell grid, so the grid follows the mono face's real
+  advance. Double-width glyphs take two cells but are shaped by whatever font provides them, so
+  they can look narrower than the space Kakoune reserves.
+- Menus and info boxes are positioned from Kakoune's anchor and placement style (prompt, search,
+  modal, inline-above, menu documentation), not from a terminal's layout.
+- The cursor is an outlined cell; Kakoune's terminal block cursor is an affordance Uni does not
+  reproduce.
+- Features built around a terminal have no surface: `:terminal` cannot run, and an interactive
+  `:!` prompt has nowhere to appear. Kakoune's `%sh{…}` expansions still run.
 
 ## Evolution
 

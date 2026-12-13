@@ -96,7 +96,7 @@ impl Source {
     fn from_workspace(w: &Workspace) -> Self {
         match &w.directory {
             Some(dir) => Self::Folder(dir.root.clone()),
-            None => Self::Documents(w.docs.iter().filter_map(|d| d.path.clone()).collect()),
+            None => Self::Documents(w.editor.as_ref().map(|e| e.files()).unwrap_or_default()),
         }
     }
 }

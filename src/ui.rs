@@ -1,9 +1,8 @@
 use rune::{
-    Color, Cursor, Cx, Drag, El, Icon, Phase, ScrollSource, TextStyle, Tx, col, el, icon, oklch,
-    row, text,
+    Color, Cursor, Cx, Drag, El, Icon, Phase, TextStyle, Tx, col, el, icon, oklch, row, text,
 };
 
-use crate::app::{Document, NAV_MAX_WIDTH, NAV_MIN_WIDTH, Notice, Uni, name};
+use crate::app::{NAV_MAX_WIDTH, NAV_MIN_WIDTH, Notice, Uni, name};
 use crate::composition::{Group, Stats};
 use crate::directory::Directory;
 use std::path::Path;
@@ -82,22 +81,15 @@ fn welcome(height: f32) -> El {
                 .mb(22.0),
         )
         .child(welcome_action(
-            "add-workspace",
-            "Add workspace",
+            "open-folder",
+            "Open folder",
             &FOLDER_PLUS,
             "⌘ ⇧ O",
             Uni::pick_workspace,
         ))
         .child(welcome_action(
-            "open-file",
-            "Open file",
-            &FILE,
-            "⌘ O",
-            Uni::pick_file,
-        ))
-        .child(welcome_action(
-            "new-file",
-            "New file",
+            "scratch-buffer",
+            "Scratch buffer",
             &NEW,
             "⌘ N",
             Uni::new_file,
@@ -126,8 +118,8 @@ fn navigator(s: &Uni) -> El {
         .key("navigator-actions")
         .mb(16.0)
         .child(navigator_action(
-            "nav-add-workspace",
-            "Add workspace",
+            "nav-open-folder",
+            "Open folder",
             &FOLDER_PLUS,
             Uni::pick_workspace,
         ));
@@ -143,11 +135,7 @@ fn navigator(s: &Uni) -> El {
         return pane.child(inner);
     };
     let mut rows = Vec::new();
-    let selected = workspace
-        .docs
-        .iter()
-        .find(|d| Some(d.id) == workspace.active)
-        .and_then(|d| d.path.as_deref());
+    let selected = workspace.editor.as_ref().map(|e| e.screen.file.as_path());
     directory_rows(directory, &directory.root, 0, selected, &mut rows);
     let path = directory.root.clone();
     let root = button("workspace-root", &name(&path))
@@ -262,34 +250,6 @@ fn directory_rows(
     }
 }
 
-fn editor(d: &Document, height: f32) -> El {
-    let id = d.id;
-    let offset = d.scroll_y.clone();
-    let field = rune::text_input(&d.edit, TextStyle::new(13.5, 400.0).mono().lh(21.0))
-        .key(format!("editor-{id}"))
-        .label(d.title.clone())
-        .w_full()
-        .min_h(height)
-        .padding(22.0)
-        .color(gray(0.29))
-        .caret(gray(0.35), gray(0.82).alpha(0.65))
-        .return_inserts_newline(true)
-        .on_edit_opt(move |s: &mut Uni| s.edit_mut(id));
-    col()
-        .key(format!("page-{id}"))
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(rune::ScrollSpec::default())
-        .on_scroll_offset(move |pos| {
-            // Initial layout reports a zero offset before a restore lands; keep the saved one.
-            if pos.source != ScrollSource::None {
-                offset.set(pos.offset[1]);
-            }
-        })
-        .child(field)
-}
-
 fn tab_row(key: String, active: bool, children: impl IntoIterator<Item = El>) -> El {
     row()
         .key(key)
@@ -355,35 +315,35 @@ fn workspace_tabs(s: &Uni) -> El {
 }
 
 fn tabs(s: &Uni) -> El {
-    let active_doc = s.active_doc();
-    let tabs = s.docs().iter().map(|d| {
-        let id = d.id;
-        let active = active_doc == Some(id);
-        let name = button(&format!("tab-{id}"), &d.title)
-            .hover(Color::TRANSPARENT)
-            .press(Color::TRANSPARENT)
-            .h_full()
-            .min_w(0.0)
-            .grow(1.0)
-            .pl(0.0)
-            .on_press(move |s: &mut Uni, tx: &mut Tx| s.activate(id, tx))
-            .gap(5.0)
-            .child(icon(&FILE, 13.0).color(gray(0.53)))
-            .child(label(&d.title, 12.5, 400.0).truncate().color(gray(0.40)))
-            .children(
-                d.modified()
-                    .then(|| el().size(4.5, 4.5).radius(2.25).fill(gray(0.55))),
-            );
-        let close = button(&format!("close-{id}"), &format!("Close {}", d.title))
-            .hover(Color::TRANSPARENT)
-            .press(Color::TRANSPARENT)
-            .size(20.0, 21.0)
-            .center()
-            .on_press(move |s: &mut Uni, tx: &mut Tx| s.request_close(id, tx))
-            .child(icon(&CLOSE, 11.0).color(gray(0.57)));
-        tab_row(format!("document-{id}"), active, [name, close])
+    let editor = s.editor();
+    let tabs = editor.into_iter().flat_map(|e| {
+        e.screen.buffers.iter().enumerate().map(move |(i, b)| {
+            let active = e.screen.active == *b;
+            let title = name(Path::new(b));
+            let target = b.clone();
+            let close = b.clone();
+            let select = button(&format!("tab-{i}"), b)
+                .h_full()
+                .min_w(0.0)
+                .grow(1.0)
+                .gap(5.0)
+                .on_press(move |s: &mut Uni, tx: &mut Tx| {
+                    s.buffer(&target);
+                    if let Some(id) = s.active_ws {
+                        tx.focus(format!("editor-{id}"), false);
+                    }
+                })
+                .child(icon(&FILE, 13.0).color(gray(0.53)))
+                .child(label(title, 12.5, 400.0).truncate());
+            let close = button(&format!("close-{i}"), &format!("Close {b}"))
+                .size(20.0, 21.0)
+                .center()
+                .on_press(move |s: &mut Uni| s.delete_buffer(&close))
+                .child(icon(&CLOSE, 11.0).color(gray(0.57)));
+            tab_row(format!("document-{i}"), active, [select, close])
+        })
     });
-    let new_tab = button("new-tab", "New file")
+    let new_tab = button("new-tab", "New scratch buffer")
         .size(24.0, 24.0)
         .center()
         .on_press(Uni::new_file)
@@ -396,7 +356,7 @@ fn tabs(s: &Uni) -> El {
             .grow(1.0)
             .scroll_x()
             .scroll_x_wheel(true)
-            .children(active_doc.map(|_| {
+            .children(editor.map(|_| {
                 row()
                     .h_full()
                     .center_y()
@@ -429,16 +389,14 @@ fn surface_header(key: &'static str, contents: El, toggle: Option<&'static str>)
 fn dialog(s: &Uni, notice: &Notice) -> El {
     let message = match notice {
         Notice::Error(message) => message.clone(),
-        Notice::Discard(id) => format!(
-            "Discard changes to {}?",
-            s.document(*id).map_or("this file", |d| &d.title)
-        ),
         Notice::DiscardWorkspace(id) => format!(
-            "Discard changes in {}?",
+            "End the Kakoune session in {}? Unsaved changes will be lost.",
             s.workspace_label(*id)
                 .unwrap_or_else(|| "this workspace".to_owned())
         ),
-        Notice::Quit => "Discard all modified documents and quit?".to_owned(),
+        Notice::Quit => {
+            "End all Kakoune sessions and quit? Unsaved changes will be lost.".to_owned()
+        }
     };
     let error = matches!(notice, Notice::Error(_));
     let cancel = if error { "OK" } else { "Keep editing" };
@@ -838,7 +796,7 @@ pub fn view(s: &Uni, cx: &mut Cx<Uni>) -> El {
         .window_drag()
         .child(controls.pr(6.0))
         .child(workspace_tabs(s).pl(8.0));
-    let active = s.active_document();
+    let active = s.editor();
     let workspace = surface()
         .key("workspace")
         .grow(1.0)
@@ -846,7 +804,7 @@ pub fn view(s: &Uni, cx: &mut Cx<Uni>) -> El {
         .h_full()
         .child(tabs(s))
         .child(match active {
-            Some(d) => editor(d, (cx.window_size().1 - CHROME - 11.0 - TAB_BAR).max(0.0)),
+            Some(editor) => crate::kak_view::view(editor, s.active_ws.unwrap()),
             None => welcome(cx.window_size().1),
         });
     col()
